@@ -1,0 +1,346 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:sap="http://www.mulesoft.org/schema/mule/sap"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:logr="http://www.mulesoft.org/schema/mule/logr"
+	xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/sap http://www.mulesoft.org/schema/mule/sap/current/mule-sap.xsd
+		http://www.mulesoft.org/schema/mule/logr http://www.mulesoft.org/schema/mule/logr/current/mule-logr.xsd">
+	<sap:sap-config name="SAP_Config" doc:name="SAP Config">
+		<sap:simple-connection-provider-connection username="${sap.username}" password="${sap.password}" systemNumber="${sap.systemnumber}" client="${sap.clientid}" applicationServerHost="${sap.server}" />
+	</sap:sap-config>
+	<configuration-properties doc:name="Configuration properties" file="config.yaml" />
+	<sub-flow name="get-customers">
+		<logr:step doc:name="Start" config-ref="LogR_Config"
+			stepName="flow.start" message="Start get-customers" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	flowName: "get-customers"
+}]]]></logr:technical-data>
+		</logr:step>
+		<logr:step doc:name="Before Call to SAP" config-ref="LogR_Config"
+			stepName="flow.before.call.sap-bapi-customer-getlist"
+			message="Call to SAP BAPI_CUSTOMER_GETLIST" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	targetBapi: "BAPI_CUSTOMER_GETLIST",
+	maxRows: "100"
+}]]]></logr:technical-data>
+		</logr:step>
+		<sap:get-function key="BAPI_CUSTOMER_GETLIST" doc:name="Get the function BAPI_CUSTOMER_GETLIST" config-ref="SAP_Config"/>
+		<ee:transform doc:name="set SAP XML request">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/xml
+---
+{
+  "BAPI_CUSTOMER_GETLIST": {
+    "import": {
+      "MAXROWS": "100"
+    },
+    "tables": {
+      "IDRANGE": {
+        "row": {
+          "SIGN": "I",
+          "OPTION": "CP",
+          "LOW": "*"
+        }
+      }
+    }
+  }
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<sap:synchronous-remote-function-call key="BAPI_CUSTOMER_GETLIST" doc:name="Synchronous Remote Function Call" config-ref="SAP_Config"/>
+		<ee:transform doc:name="set return message">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload.BAPI_CUSTOMER_GETLIST.tables..ADDRESSDATA.*row map (item,index) ->
+{
+    customerId: item.CUSTOMER,
+    firstName: "",
+    lastName: item.NAME,
+    address: item.STREET,
+    city: item.CITY,
+    postCode: item.REGION as String default "" ++ "-" ++ item.POSTL_COD1 as String default "",
+    email: "",
+    comments: "",
+    status: "",
+    lastUpdated: ""
+}
+
+]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<logr:debug doc:name="After Call to SAP" config-ref="LogR_Config"
+			stepName="flow.after.call.sap-bapi-customer-getlist"
+			message="Call to SAP BAPI_CUSTOMER_GETLIST done" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	recordCount: sizeOf(payload)
+}]]]></logr:technical-data>
+		</logr:debug>
+	</sub-flow>
+	<sub-flow name="get-one-customer">
+		<logr:step doc:name="Start" config-ref="LogR_Config"
+			stepName="flow.start" message="Start get-one-customer" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	flowName: "get-one-customer"
+}]]]></logr:technical-data>
+		</logr:step>
+		<ee:transform doc:name="vars customerID">
+            <ee:variables>
+				<ee:set-variable variableName="customerID"><![CDATA[attributes.uriParams.'ID']]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+		<logr:step doc:name="Before Call to SAP" config-ref="LogR_Config"
+			stepName="flow.before.call.sap-bapi-customer-getone"
+			message="Call to SAP BAPI_CUSTOMER_GETLIST (single)" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	targetBapi: "BAPI_CUSTOMER_GETLIST",
+	customerId: vars.customerID
+}]]]></logr:technical-data>
+		</logr:step>
+		<sap:get-function doc:name="Get function" config-ref="SAP_Config" key="BAPI_CUSTOMER_GETLIST"/>
+		<ee:transform doc:name="set SAP XML request">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/xml
+---
+{
+  "BAPI_CUSTOMER_GETLIST": {
+    "import": {
+      "MAXROWS": "1"
+    },
+    "tables": {
+      "IDRANGE": {
+        "row": {
+          "SIGN": "I",
+          "OPTION": "EQ",
+          "LOW": vars.customerID as String
+        }
+      }
+    }
+  }
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<sap:synchronous-remote-function-call key="BAPI_CUSTOMER_GETLIST" doc:name="Synchronous Remote Function Call" config-ref="SAP_Config"/>
+		<ee:transform doc:name="Transform output to JSON">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<ee:transform doc:name="set return message">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+if (payload.BAPI_CUSTOMER_GETLIST.tables.ADDRESSDATA == null)
+	{
+    	"status": "No record found (" ++ vars.customerID ++ ")"
+    }
+else
+	payload.BAPI_CUSTOMER_GETLIST.tables..ADDRESSDATA.*row map (item,index) ->
+	{
+    customerId: item.CUSTOMER,
+    firstName: "",
+    lastName: item.NAME,
+    address: item.STREET,
+    city: item.CITY,
+    postCode: item.REGION as String default "" ++ "-" ++ item.POSTL_COD1 as String default "",
+    email: "",
+    comments: "",
+    status: "",
+    lastUpdated: ""
+    	}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<logr:debug doc:name="After Call to SAP" config-ref="LogR_Config"
+			stepName="flow.after.call.sap-bapi-customer-getone"
+			message="Call to SAP BAPI_CUSTOMER_GETLIST (single) done" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	responsePayload: payload
+}]]]></logr:technical-data>
+		</logr:debug>
+	</sub-flow>
+	<sub-flow name="get-products">
+		<logr:step doc:name="Start" config-ref="LogR_Config"
+			stepName="flow.start" message="Start get-products" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	flowName: "get-products"
+}]]]></logr:technical-data>
+		</logr:step>
+		<logr:step doc:name="Before Call to SAP" config-ref="LogR_Config"
+			stepName="flow.before.call.sap-bapi-get-items"
+			message="Call to SAP BAPI_ADV_MED_GET_ITEMS" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	targetBapi: "BAPI_ADV_MED_GET_ITEMS"
+}]]]></logr:technical-data>
+		</logr:step>
+		<sap:get-function key="BAPI_ADV_MED_GET_ITEMS" doc:name="Get function (BAPI_ADV_MED_GET_ITEMS)" config-ref="SAP_Config"/>
+		<ee:transform doc:name="set SAP XML request">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/xml
+---
+{
+  "BAPI_ADV_MED_GET_ITEMS": {
+    "import": {
+      "AREA": "0000000000"
+    },
+    "tables": {
+      "ITEMS": {
+        "row": {
+          "SIGN": "I",
+          "OPTION": "CP",
+          "LOW": "*"
+        }
+      }
+    }
+  }
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<sap:synchronous-remote-function-call key="BAPI_ADV_MED_GET_ITEMS" doc:name="Synchronous Remote Function Call" config-ref="SAP_Config"/>
+		<ee:transform doc:name="set output message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload.tables.ITEMS]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+		<logr:debug doc:name="After Call to SAP" config-ref="LogR_Config"
+			stepName="flow.after.call.sap-bapi-get-items"
+			message="Call to SAP BAPI_ADV_MED_GET_ITEMS done" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	responsePayload: payload
+}]]]></logr:technical-data>
+		</logr:debug>
+	</sub-flow>
+	<sub-flow name="update-one-customer">
+		<logr:step doc:name="Start" config-ref="LogR_Config"
+			stepName="flow.start" message="Start update-one-customer" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	flowName: "update-one-customer"
+}]]]></logr:technical-data>
+		</logr:step>
+		<ee:transform doc:name="Customer data">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+import * from dw::core::Strings
+output application/json
+var currentdt = now() as String
+---
+{
+    LastModifiedDateFromSAP: currentdt,
+    CustomerNumber: substring(currentdt,0,4) ++
+                    substring(currentdt,5,7) ++
+                    substring(currentdt,8,10) ++
+                    substring(currentdt,11,13) ++
+                    substring(currentdt,14,16) ++
+                    substring(currentdt,17,19),
+    AccountGroup: "",
+    Name: payload.lastName,
+    BillingCity: payload.city,
+    Phone: ""
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<ee:transform doc:name="Prepare data for upsert">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/xml
+---
+{
+DEBMAS01:{
+	IDOC @(BEGIN: "1"): {
+		EDI_DC40 @(SEGMENT: "1"): {
+			TABNAM: "EDI_DC40",
+			DIRECT: "2",
+			IDOCTYP: "DEBMAS01",
+			MESTYP: "DEBMAS",
+			SNDPOR: "MULE01_LS",
+			SNDPRT: "LS",
+			SNDPRN: "MULE01_LS",
+			RCVPOR: "T90CLNT090",
+			RCVPRT: "LS",
+			RCVPRN: "T90CLNT090"
+		},
+		E1KNA1M @(SEGMENT: "1"):{
+			MSGFN: if (payload.LastModifiedDateFromSAP == null) "009"  else "005",
+			KUNNR: payload.CustomerNumber,
+			KTOKD: payload.AccountGroup,
+			LAND1: "SK",
+			NAME1: payload.Name,
+			ORT01: payload.BillingCity,
+			TELF1: payload.Phone,
+			SPRAS: "E",
+			SPRAS_ISO: "EN"
+		}
+	}
+}
+
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<logr:step doc:name="Before Call to SAP IDoc" config-ref="LogR_Config"
+			stepName="flow.before.call.sap-idoc-debmas01"
+			message="Call to SAP IDoc DEBMAS01" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	targetIdoc: "DEBMAS01",
+	customerNumber: payload.DEBMAS01.IDOC.E1KNA1M.KUNNR
+}]]]></logr:technical-data>
+		</logr:step>
+		<sap:send key="DEBMAS01" doc:name="upsert Customer in SAP" config-ref="SAP_Config"/>
+		<logr:debug doc:name="After Call to SAP IDoc" config-ref="LogR_Config"
+			stepName="flow.after.call.sap-idoc-debmas01"
+			message="Call to SAP IDoc DEBMAS01 done" target="log">
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	status: "IDoc sent successfully"
+}]]]></logr:technical-data>
+		</logr:debug>
+		<ee:transform doc:name="Transform Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  message: "Customer updated successfully"
+} as Object {encoding: "UTF-8", mediaType: "application/json"}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+	</sub-flow>
+</mule>

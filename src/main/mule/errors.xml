@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<mule xmlns:logr="http://www.mulesoft.org/schema/mule/logr"
+	xmlns:module-error-handler-plugin="http://www.mulesoft.org/schema/mule/module-error-handler-plugin"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/module-error-handler-plugin http://www.mulesoft.org/schema/mule/module-error-handler-plugin/current/mule-module-error-handler-plugin.xsd
+		http://www.mulesoft.org/schema/mule/logr http://www.mulesoft.org/schema/mule/logr/current/mule-logr.xsd">
+	<error-handler name="global_Error_Handler">
+		<on-error-propagate enableNotifications="true" logException="true" doc:name="on error propagate">
+			<module-error-handler-plugin:process-error doc:name="process error"
+				config-ref="Module_error_handler_plugin_Config"
+				previousError="#[error.errorMessage.payload.message default error.errorMessage.payload.^raw default '']">
+				<module-error-handler-plugin:custom-errors><![CDATA[#[${file::errors/customErrors.dwl}]]]></module-error-handler-plugin:custom-errors>
+			</module-error-handler-plugin:process-error>
+			<set-variable value="#[attributes.httpStatus]" doc:name="set http status code" variableName="httpStatus" />
+			<logr:emit-error doc:name="emit error" config-ref="LogR_Config"
+				message='#[vars.metadata.businessProcess ++ " - Error" default "An error has occured"]'>
+				<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	"description": error.description,
+	"type": (error.errorType.namespace default "UNKNOWN") ++ ":" ++ (error.errorType.identifier default "UNKNOWN"),
+	"httpCode": vars.httpStatus
+}]]]></logr:technical-data>
+			</logr:emit-error>
+		</on-error-propagate>
+	</error-handler>
+</mule>

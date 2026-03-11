@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:logr="http://www.mulesoft.org/schema/mule/logr"
+	xmlns:module-error-handler-plugin="http://www.mulesoft.org/schema/mule/module-error-handler-plugin"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/mule-apikit http://www.mulesoft.org/schema/mule/mule-apikit/current/mule-apikit.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/logr http://www.mulesoft.org/schema/mule/logr/current/mule-logr.xsd
+		http://www.mulesoft.org/schema/mule/module-error-handler-plugin http://www.mulesoft.org/schema/mule/module-error-handler-plugin/current/mule-module-error-handler-plugin.xsd">
+    <http:listener-config name="sap-api-httpListenerConfig">
+        <http:listener-connection host="0.0.0.0" port="${https.port}" />
+    </http:listener-config>
+    <apikit:config name="sap-api-config" api="resource::29ea6e4c-14b8-48bf-a119-938c76f51061:sap-api:1.0.2:raml:zip:sap-api.raml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" />
+    <logr:config name="LogR_Config" enableStdLogs="#[(p('logr.stdLogs') as Boolean) default false]" />
+    <module-error-handler-plugin:config name="Module_error_handler_plugin_Config" language="#['en']" />
+    <flow name="sap-api-main">
+        <http:listener config-ref="sap-api-httpListenerConfig" path="/api/*">
+            <http:response statusCode="#[vars.httpStatus default 200]">
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:response>
+            <http:error-response statusCode="#[vars.httpStatus default 500]">
+                <http:body>#[payload]</http:body>
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:error-response>
+        </http:listener>
+		<set-variable value="#[payload]" doc:name="Set initialPayload" variableName="initialPayload" />
+		<set-variable value="#[%dw 2.0&#xA;output application/json&#xA;---&#xA;{&#xA;  processCorrelationId: attributes.headers.'x-process-correlation-id' default correlationId,&#xA;  businessProcess: &quot;SAP System API&quot;,&#xA;  apicall_received_message: attributes.method ++ &quot; &quot; ++ attributes.requestUri,&#xA;  flowStartTime: now()&#xA;}]" doc:name="[metadata]" variableName="metadata" />
+		<logr:initialize doc:name="init" config-ref="LogR_Config"
+			correlationId="#[vars.metadata.processCorrelationId]"
+			businessProcess="#[vars.metadata.businessProcess]"
+			message='#["Received request " ++ vars.metadata.apicall_received_message]'
+			target="log" processType="API">
+			<logr:business-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	sourceSystem: attributes.headers.'x-app-origin' default "",
+	targetSystem: "SAP ECC",
+	operationType: attributes.method match {
+		case "DELETE" -> "Delete"
+		case "POST"   -> "Creation"
+		case "GET"    -> "Retrieve"
+		case "PATCH"  -> "Update"
+		else -> "Unknown"
+	}
+}]]]></logr:business-data>
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	requestURI: vars.metadata.apicall_received_message,
+	requestHeader: attributes.headers mapObject ((value, key, index) ->
+		if (key as String == "client_secret" or key as String == "client_id") {}
+		else (key): value
+	),
+	requestQueryParams: attributes.queryParams
+}]]]></logr:technical-data>
+		</logr:initialize>
+        <apikit:router config-ref="sap-api-config" />
+		<logr:emit doc:name="emit" config-ref="LogR_Config"
+			message='#[vars.metadata.businessProcess ++ " - Terminated"]'>
+			<logr:technical-data><![CDATA[#[%dw 2.0
+output application/json indent=false ---
+{
+	responseMessage: payload.message default "N/A",
+	responseData: payload.data default "N/A"
+}]]]></logr:technical-data>
+		</logr:emit>
+        <error-handler ref="global_Error_Handler" />
+    </flow>
+    <flow name="sap-api-console">
+        <http:listener config-ref="sap-api-httpListenerConfig" path="/console/*">
+            <http:response statusCode="#[vars.httpStatus default 200]">
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:response>
+            <http:error-response statusCode="#[vars.httpStatus default 500]">
+                <http:body>#[payload]</http:body>
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:error-response>
+        </http:listener>
+        <apikit:console config-ref="sap-api-config" />
+        <error-handler>
+            <on-error-propagate type="APIKIT:NOT_FOUND">
+                <ee:transform doc:name="Transform Message">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{message: "Resource not found"}]]></ee:set-payload>
+                    </ee:message>
+                    <ee:variables>
+                        <ee:set-variable variableName="httpStatus">404</ee:set-variable>
+                    </ee:variables>
+                </ee:transform>
+            </on-error-propagate>
+        </error-handler>
+    </flow>
+    <flow name="delete:\customer\(ID):sap-api-config">
+        <ee:transform doc:name="Transform Message">
+            <ee:variables>
+                <ee:set-variable variableName="ID">attributes.uriParams.'ID'</ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <ee:transform doc:name="Transform Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  message: "Customer deleted successfully"
+} as Object {encoding: "UTF-8", mediaType: "application/json"}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+    <flow name="delete:\product\(ID):sap-api-config">
+        <ee:transform doc:name="Transform Message">
+            <ee:variables>
+                <ee:set-variable variableName="ID">attributes.uriParams.'ID'</ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <ee:transform doc:name="Transform Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  message: "Product deleted successfully"
+} as Object {encoding: "UTF-8", mediaType: "application/json"}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+    <flow name="get:\customer\(ID):sap-api-config">
+		<ee:transform doc:name="Transform Message">
+            <ee:variables>
+                <ee:set-variable variableName="ID">attributes.uriParams.'ID'</ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+		<flow-ref doc:name="get-one-customer" name="get-one-customer"/>
+    </flow>
+    <flow name="get:\customers:sap-api-config">
+		<flow-ref doc:name="get-customers" name="get-customers"/>
+    </flow>
+    <flow name="get:\product\(ID):sap-api-config">
+        <ee:transform doc:name="Transform Message">
+            <ee:variables>
+                <ee:set-variable variableName="ID">attributes.uriParams.'ID'</ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <ee:transform doc:name="Transform Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  productId: "prod001",
+  productDescription: "Nice product"
+} as Object {encoding: "UTF-8", mediaType: "application/json"}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+    <flow name="get:\products:sap-api-config">
+		<flow-ref doc:name="get-products" name="get-products"/>
+    </flow>
+    <flow name="post:\customer\(ID):application\json:sap-api-config">
+        <ee:transform doc:name="Transform Message">
+            <ee:variables>
+                <ee:set-variable variableName="ID">attributes.uriParams.'ID'</ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+		<flow-ref doc:name="update-one-customer" name="update-one-customer"/>
+    </flow>
+    <flow name="post:\customer:application\json:sap-api-config">
+        <ee:transform doc:name="Transform Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  message: "Customer created successfully"
+} as Object {encoding: "UTF-8", mediaType: "application/json"}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+    <flow name="post:\product\(ID):application\json:sap-api-config">
+        <ee:transform doc:name="Transform Message">
+            <ee:variables>
+                <ee:set-variable variableName="ID">attributes.uriParams.'ID'</ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <ee:transform doc:name="Transform Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  message: "Product updated successfully"
+} as Object {encoding: "UTF-8", mediaType: "application/json"}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+    <flow name="post:\product:application\json:sap-api-config">
+        <ee:transform doc:name="Transform Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  message: "Product created successfully"
+} as Object {encoding: "UTF-8", mediaType: "application/json"}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+</mule>

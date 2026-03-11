@@ -1,0 +1,17 @@
+#--------------------------------------------------
+https:
+  port: "8081"
+
+#--------------------------------------------------
+
+sap:
+  username: "SU1R26GT4WOB"
+  password: "fCxYEKXO.3fYyjMrZZ"
+  server: "sapidp.demos.mulesoft.com"
+  systemnumber: "00"
+  clientid: "800"
+
+#--------------------------------------------------
+
+logr:
+  stdLogs: "true"
